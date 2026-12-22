@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>『しょぼい会議』焼却金額リアルタイム計算機</title>
   <meta name="description" content="その会議、今この瞬間も1秒ごとに人件費が燃えています。参加人数・平均年収・しょぼさ度から会議の焼却金額をリアルタイムで可視化するWebアプリ。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kazuki923.github.io/shoboi-kaigi-burn/">
+  <meta property="og:title" content="『しょぼい会議』焼却金額リアルタイム計算機">
+  <meta property="og:description" content="その会議、今この瞬間も1秒ごとに人件費が燃えています。参加人数・平均年収・しょぼさ度からリアルタイム可視化！">
+  <meta property="og:image" content="https://kazuki923.github.io/shoboi-kaigi-burn/ogp.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="『しょぼい会議』焼却金額リアルタイム計算機">
+  <meta name="twitter:description" content="その会議、今この瞬間も1秒ごとに人件費が燃えています。参加人数・平均年収・しょぼさ度からリアルタイム可視化！">
+  <meta name="twitter:image" content="https://kazuki923.github.io/shoboi-kaigi-burn/ogp.png">
   <style>
     :root {
       --bg-void: #070506;
@@ -1210,12 +1219,20 @@
         <div class="result-watermark">#しょぼい会議計算機</div>
       </div>
 
+      <button type="button" id="btn-share-image" class="btn btn-ignite" style="animation:none;">
+        🖼️ 結果画像でシェア／保存
+      </button>
+
       <button type="button" id="btn-share-x" class="btn btn-x">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
         </svg>
-        結果をXでシェアする
+        URL付きでXに投稿する
       </button>
+
+      <p style="font-size:11px; color:var(--text-muted); text-align:center; line-height:1.45; margin:-4px 0 2px;">
+        ※Xの仕様上、リンクからの投稿は画像を自動添付できません。<br>画像付きでポストしたい場合は「結果画像でシェア／保存」を使ってください。
+      </p>
 
       <div class="btn-secondary-row">
         <button type="button" id="btn-copy" class="btn btn-ghost">📋 文章をコピー</button>
@@ -1359,9 +1376,11 @@
 
       const btnStart = document.getElementById('btn-start');
       const btnStop = document.getElementById('btn-stop');
+      const btnShareImage = document.getElementById('btn-share-image');
       const btnShareX = document.getElementById('btn-share-x');
       const btnCopy = document.getElementById('btn-copy');
       const btnRetry = document.getElementById('btn-retry');
+      const APP_URL = 'https://kazuki923.github.io/shoboi-kaigi-burn/';
 
       const liveConfigSummary = document.getElementById('live-config-summary');
       const liveRateSec = document.getElementById('live-rate-sec');
@@ -1650,19 +1669,279 @@
         // 重複排除
         picks = picks.filter((it, idx, arr) => arr.findIndex((x) => x.name === it.name) === idx);
 
-        resEquivList.innerHTML = picks.map((it) => {
+        const equivRows = picks.map((it) => {
           const cnt = totalBurned / it.price;
           const cntText = cnt >= 100 ? formatYen(Math.floor(cnt)) : cnt.toFixed(1);
-          return `<div class="result-equiv-item"><span class="equiv-name">${it.emoji} ${it.name}</span><strong>約 ${cntText}${it.unit}</strong></div>`;
-        }).join('');
+          return { emoji: it.emoji, name: it.name, value: `約 ${cntText}${it.unit}` };
+        });
 
-        // X投稿文を生成
+        resEquivList.innerHTML = equivRows.map((row) =>
+          `<div class="result-equiv-item"><span class="equiv-name">${row.emoji} ${row.name}</span><strong>${row.value}</strong></div>`
+        ).join('');
+
+        // 画像生成用スナップショット保存
+        const durMain = hrs > 0 ? `${hrs}時間${mins}分` : (mins > 0 ? `${mins}分${secs}秒` : `${secs}秒`);
+        const durSub = hrs > 0 ? `${secs}秒` : '';
+        state.lastResult = {
+          totalBurned,
+          durMain,
+          durSub,
+          people: state.people,
+          salaryMan: state.salaryMan,
+          lameLevel: state.lameLevel,
+          verdict,
+          equivRows
+        };
+
+        // X投稿文を生成（URL付きでツールへ飛べる）
         const durText = formatDurationForTweet(totalSec);
-        state.lastShareText = `今日の会議（${state.people}人・${durText}）、合計${formatYen(totalBurned)}円を燃やしていました。しょぼさ度Lv.${state.lameLevel}（${LAME_LABELS[state.lameLevel]}）\n判定：【${verdict}】\n#しょぼい会議計算機`;
+        state.lastShareText = `今日の会議（${state.people}人・${durText}）、合計${formatYen(totalBurned)}円を燃やしていました。しょぼさ度Lv.${state.lameLevel}（${LAME_LABELS[state.lameLevel]}）\n判定：【${verdict}】\n#しょぼい会議計算機\n${APP_URL}`;
 
         setEmberIntensity(0.28);
         switchScreen('result');
       }
+
+      // ===== 結果カードPNG動的生成（外部ライブラリ不要） =====
+      function drawRoundedRect(c, x, y, w, h, r) {
+        c.beginPath();
+        c.moveTo(x + r, y);
+        c.arcTo(x + w, y, x + w, y + h, r);
+        c.arcTo(x + w, y + h, x, y + h, r);
+        c.arcTo(x, y + h, x, y, r);
+        c.arcTo(x, y, x + w, y, r);
+        c.closePath();
+      }
+
+      function wrapCanvasText(c, text, maxWidth) {
+        const lines = [];
+        let line = '';
+        for (const ch of text) {
+          const test = line + ch;
+          if (c.measureText(test).width > maxWidth && line.length > 0) {
+            lines.push(line);
+            line = ch;
+          } else {
+            line = test;
+          }
+        }
+        if (line) lines.push(line);
+        return lines;
+      }
+
+      function generateResultCardBlob(data) {
+        return new Promise((resolve) => {
+          const W = 1080;
+          const H = 1080;
+          const cv = document.createElement('canvas');
+          cv.width = W;
+          cv.height = H;
+          const c = cv.getContext('2d');
+          const fontSans = '-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif';
+          const fontMono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+          // 背景
+          c.fillStyle = '#070506';
+          c.fillRect(0, 0, W, H);
+          const bgGlow = c.createRadialGradient(W / 2, H * 0.08, 40, W / 2, H * 0.08, 720);
+          bgGlow.addColorStop(0, 'rgba(255, 55, 10, 0.30)');
+          bgGlow.addColorStop(0.55, 'rgba(120, 15, 5, 0.14)');
+          bgGlow.addColorStop(1, 'rgba(7, 5, 6, 0)');
+          c.fillStyle = bgGlow;
+          c.fillRect(0, 0, W, H);
+
+          const botGlow = c.createRadialGradient(W / 2, H * 1.05, 40, W / 2, H * 1.05, 600);
+          botGlow.addColorStop(0, 'rgba(255, 90, 0, 0.25)');
+          botGlow.addColorStop(1, 'rgba(7, 5, 6, 0)');
+          c.fillStyle = botGlow;
+          c.fillRect(0, 0, W, H);
+
+          // 外枠カード
+          const cx = 56, cy = 56, cw = W - 112, ch = H - 112;
+          drawRoundedRect(c, cx, cy, cw, ch, 34);
+          c.fillStyle = 'rgba(18, 10, 11, 0.94)';
+          c.fill();
+          c.lineWidth = 3;
+          c.strokeStyle = 'rgba(255, 80, 30, 0.72)';
+          c.stroke();
+
+          // スタンプ
+          c.save();
+          c.translate(106, 118);
+          c.rotate(-0.035);
+          drawRoundedRect(c, 0, 0, 340, 46, 10);
+          c.fillStyle = 'rgba(255, 38, 38, 0.12)';
+          c.fill();
+          c.lineWidth = 2.5;
+          c.strokeStyle = '#ff4f3a';
+          c.stroke();
+          c.fillStyle = '#ff5a42';
+          c.font = `900 21px ${fontMono}`;
+          c.textBaseline = 'middle';
+          c.fillText('BURN REPORT // 焼却完了', 20, 24);
+          c.restore();
+
+          // 見出し
+          c.fillStyle = '#c9b5ad';
+          c.font = `800 28px ${fontSans}`;
+          c.textBaseline = 'top';
+          c.fillText('『しょぼい会議』焼却金額リアルタイム計算機', 106, 196);
+
+          c.fillStyle = '#ff7828';
+          c.font = `800 24px ${fontSans}`;
+          c.fillText('燃やした総額', 106, 250);
+
+          // 金額（超巨大）
+          const totalStr = formatYen(data.totalBurned);
+          c.save();
+          c.font = `900 116px ${fontMono}`;
+          c.fillStyle = '#fff0c2';
+          c.shadowColor = 'rgba(255, 80, 0, 0.85)';
+          c.shadowBlur = 28;
+          c.fillText(totalStr, 104, 286);
+          const numW = c.measureText(totalStr).width;
+          c.restore();
+
+          c.fillStyle = '#ff6a00';
+          c.font = `900 44px ${fontSans}`;
+          c.fillText('円', Math.min(104 + numW + 14, W - 160), 348);
+
+          // 点線ディバイダー
+          c.save();
+          c.setLineDash([10, 8]);
+          c.strokeStyle = 'rgba(255, 110, 60, 0.35)';
+          c.lineWidth = 2;
+          c.beginPath();
+          c.moveTo(106, 434);
+          c.lineTo(W - 106, 434);
+          c.stroke();
+          c.restore();
+
+          // 3列ステータス
+          const boxGap = 18;
+          const boxW = (cw - 100 - boxGap * 2) / 3;
+          const boxY = 460;
+          const boxH = 114;
+          const stats = [
+            { k: '合計時間', v: data.durMain, sub: data.durSub },
+            { k: '参加人数 / 年収', v: `${data.people}人`, sub: `平均${data.salaryMan}万` },
+            { k: 'しょぼさ度', v: `Lv.${data.lameLevel} / 5`, sub: '焼却ランク' }
+          ];
+          stats.forEach((s, i) => {
+            const bx = 106 + i * (boxW + boxGap);
+            drawRoundedRect(c, bx, boxY, boxW, boxH, 18);
+            c.fillStyle = 'rgba(255, 255, 255, 0.045)';
+            c.fill();
+            c.lineWidth = 1.5;
+            c.strokeStyle = 'rgba(255, 120, 60, 0.24)';
+            c.stroke();
+
+            c.textAlign = 'center';
+            c.fillStyle = '#8a736b';
+            c.font = `700 18px ${fontSans}`;
+            c.fillText(s.k, bx + boxW / 2, boxY + 18);
+
+            c.fillStyle = '#faf5f0';
+            c.font = `900 30px ${fontMono}`;
+            c.fillText(s.v, bx + boxW / 2, boxY + (s.sub ? 44 : 56));
+
+            if (s.sub) {
+              c.fillStyle = '#c9b5ad';
+              c.font = `700 19px ${fontSans}`;
+              c.fillText(s.sub, bx + boxW / 2, boxY + 80);
+            }
+          });
+          c.textAlign = 'left';
+
+          // 毒舌判定ボックス
+          const vy = 602, vh = 166;
+          drawRoundedRect(c, 106, vy, cw - 100, vh, 20);
+          const vGrad = c.createLinearGradient(106, vy, W - 106, vy + vh);
+          vGrad.addColorStop(0, 'rgba(255, 42, 0, 0.20)');
+          vGrad.addColorStop(1, 'rgba(255, 106, 0, 0.08)');
+          c.fillStyle = vGrad;
+          c.fill();
+          c.lineWidth = 2;
+          c.strokeStyle = 'rgba(255, 90, 30, 0.55)';
+          c.stroke();
+
+          c.fillStyle = '#ffba08';
+          c.font = `800 20px ${fontMono}`;
+          c.fillText('▶ 毒舌AI判定', 136, vy + 24);
+
+          c.fillStyle = '#ffffff';
+          c.font = `900 30px ${fontSans}`;
+          const vLines = wrapCanvasText(c, data.verdict, cw - 160).slice(0, 3);
+          vLines.forEach((ln, idx) => {
+            c.fillText(ln, 136, vy + 62 + idx * 42);
+          });
+
+          // 換算リスト
+          let ey = 794;
+          data.equivRows.slice(0, 3).forEach((row) => {
+            drawRoundedRect(c, 106, ey, cw - 100, 48, 12);
+            c.fillStyle = 'rgba(255, 255, 255, 0.04)';
+            c.fill();
+
+            c.textBaseline = 'middle';
+            c.fillStyle = '#d4c1b8';
+            c.font = `700 22px ${fontSans}`;
+            c.fillText(`${row.emoji} ${row.name}`, 128, ey + 25);
+
+            c.textAlign = 'right';
+            c.fillStyle = '#ffba08';
+            c.font = `900 23px ${fontMono}`;
+            c.fillText(row.value, W - 128, ey + 25);
+            c.textAlign = 'left';
+            c.textBaseline = 'top';
+            ey += 56;
+          });
+
+          // フッターURL & ハッシュタグ
+          c.fillStyle = '#8a736b';
+          c.font = `700 20px ${fontMono}`;
+          c.fillText(APP_URL.replace('https://', ''), 106, H - 104);
+          c.textAlign = 'right';
+          c.fillStyle = '#ff9838';
+          c.fillText('#しょぼい会議計算機', W - 106, H - 104);
+          c.textAlign = 'left';
+
+          cv.toBlob((blob) => resolve(blob), 'image/png');
+        });
+      }
+
+      btnShareImage.addEventListener('click', async () => {
+        if (!state.lastResult) return;
+        const originalText = btnShareImage.textContent;
+        btnShareImage.textContent = '⏳ 画像を生成中…';
+        try {
+          const blob = await generateResultCardBlob(state.lastResult);
+          if (!blob) throw new Error('blob error');
+          const file = new File([blob], 'shoboi-kaigi-burn.png', { type: 'image/png' });
+
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              text: state.lastShareText
+            });
+            showToast('🔥 シェア完了！');
+          } else {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'shoboi-kaigi-burn.png';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            showToast('🖼️ 画像を保存しました！X投稿に添付してね');
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          showToast('画像の生成または共有に失敗しました');
+        } finally {
+          btnShareImage.textContent = originalText;
+        }
+      });
 
       btnStart.addEventListener('click', startMeeting);
       btnStop.addEventListener('click', stopMeeting);
