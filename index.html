@@ -669,23 +669,44 @@
     }
 
     .equiv-text {
-      font-size: clamp(18px, 5vw, 22px);
-      font-weight: 900;
-      color: var(--text-primary);
-      line-height: 1.25;
-      margin-top: 2px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      margin-top: 3px;
     }
 
-    .equiv-text .hl {
+    .equiv-title {
+      font-size: clamp(15px, 4.1vw, 17px);
+      font-weight: 800;
+      color: var(--text-primary);
+      line-height: 1.25;
+      word-break: auto-phrase;
+    }
+
+    .equiv-count {
+      font-size: clamp(22px, 6vw, 26px);
+      font-weight: 900;
       color: var(--fire-amber);
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+      white-space: nowrap;
+    }
+
+    .equiv-count small {
+      font-family: var(--font-sans);
+      font-size: 0.62em;
+      font-weight: 800;
+      color: var(--text-primary);
+      margin-left: 3px;
     }
 
     .equiv-sub {
       font-size: 12px;
       color: var(--text-secondary);
-      margin-top: 2px;
+      margin-top: 3px;
+      line-height: 1.4;
+      word-break: auto-phrase;
     }
 
     .equiv-progress-wrap {
@@ -913,6 +934,7 @@
       color: #fff;
       line-height: 1.5;
       text-wrap: pretty;
+      word-break: auto-phrase;
     }
 
     .result-equiv-list {
@@ -1154,7 +1176,7 @@
           <div class="equiv-emoji" id="equiv-emoji">🧻</div>
           <div class="equiv-body">
             <div class="equiv-kicker">現在の焼却額で換算すると…</div>
-            <div class="equiv-text" id="equiv-text">社畜の涙を拭くティッシュ <span class="hl">0箱</span> 分</div>
+            <div class="equiv-text" id="equiv-text"><span class="equiv-title">社畜の涙を拭くティッシュ</span><span class="equiv-count">0箱<small>分</small></span></div>
             <div class="equiv-sub" id="equiv-sub">※1枚ずつ計算。まだ傷は浅いが普通に無駄</div>
           </div>
         </div>
@@ -1220,18 +1242,18 @@
       </div>
 
       <button type="button" id="btn-share-image" class="btn btn-ignite" style="animation:none;">
-        🖼️ 結果画像でシェア／保存
-      </button>
-
-      <button type="button" id="btn-share-x" class="btn btn-x">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
         </svg>
-        URL付きでXに投稿する
+        画像＋URLでシェアする
       </button>
 
-      <p style="font-size:11px; color:var(--text-muted); text-align:center; line-height:1.45; margin:-4px 0 2px;">
-        ※Xの仕様上、リンクからの投稿は画像を自動添付できません。<br>画像付きでポストしたい場合は「結果画像でシェア／保存」を使ってください。
+      <button type="button" id="btn-share-x" class="btn btn-x">
+        テキストだけでXにポスト
+      </button>
+
+      <p style="font-size:11px; color:var(--text-muted); text-align:center; line-height:1.5; margin:-4px 0 2px; word-break:auto-phrase;">
+        ※スマホは上のボタンから画像付きで共有できます。<br>PCでは画像が保存されるので、Xに添付してポスト！
       </p>
 
       <div class="btn-secondary-row">
@@ -1538,7 +1560,7 @@
         }
 
         equivEmoji.textContent = item.emoji;
-        equivText.innerHTML = `${item.name} <span class="hl">${countStr}${item.unit}</span> 分`;
+        equivText.innerHTML = `<span class="equiv-title">${item.name}</span><span class="equiv-count">${countStr}${item.unit}<small>分</small></span>`;
         equivSub.textContent = item.sub;
 
         if (nextItem) {
@@ -1911,7 +1933,7 @@
 
       btnShareImage.addEventListener('click', async () => {
         if (!state.lastResult) return;
-        const originalText = btnShareImage.textContent;
+        const originalHTML = btnShareImage.innerHTML;
         btnShareImage.textContent = '⏳ 画像を生成中…';
         try {
           const blob = await generateResultCardBlob(state.lastResult);
@@ -1939,7 +1961,7 @@
           if (err && err.name === 'AbortError') return;
           showToast('画像の生成または共有に失敗しました');
         } finally {
-          btnShareImage.textContent = originalText;
+          btnShareImage.innerHTML = originalHTML;
         }
       });
 
