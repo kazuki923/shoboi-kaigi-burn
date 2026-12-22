@@ -1715,9 +1715,25 @@
           equivRows
         };
 
-        // X投稿文を生成（URL付きでツールへ飛べる）
+        // X投稿文を生成（画像と役割分担した引き算・空行たっぷり構成）
         const durText = formatDurationForTweet(totalSec);
-        state.lastShareText = `今日の会議（${state.people}人・${durText}）、合計${formatYen(totalBurned)}円を燃やしていました。しょぼさ度Lv.${state.lameLevel}（${LAME_LABELS[state.lameLevel]}）\n判定：【${verdict}】\n#しょぼい会議計算機\n${APP_URL}`;
+        const totalStr = formatYen(totalBurned);
+        const hookRow = equivRows[Math.min(1, equivRows.length - 1)] || equivRows[0];
+
+        const imageSharePatterns = [
+          // パターン1: 引き算・キレ重視
+          `今日の会議、${totalStr}円を燃やしてました。\n\n${state.people}人・${durText}。\n${LAME_LABELS[state.lameLevel]}\n\n#しょぼい会議計算機\n${APP_URL}`,
+          // パターン2: 換算アイテムで笑わせる
+          `今日の会議、\n「${hookRow.name} ${hookRow.value}分」を燃やしました。\n\n${state.people}人・${durText}で ${totalStr}円。\n\n#しょぼい会議計算機\n${APP_URL}`,
+          // パターン3: 判定を隠して画像を見せる
+          `今日の会議、${state.people}人で${durText}。\n${totalStr}円が灰になりました。\n\nしょぼさ度 Lv.${state.lameLevel} / 5\nAIの判定が辛辣すぎて何も言えない👇\n\n#しょぼい会議計算機\n${APP_URL}`
+        ];
+
+        // 画像付きシェア用（ランダム選出でTLが同じ定型文に見えないようにする）
+        state.lastShareText = imageSharePatterns[Math.floor(Math.random() * imageSharePatterns.length)];
+
+        // テキスト単体ポスト用（画像がないので判定の一言も空行入りで入れる）
+        state.lastTextOnlyShareText = `今日の会議、${totalStr}円を燃やしてました。\n\n${state.people}人・${durText}（Lv.${state.lameLevel}）\n${verdict}\n\n#しょぼい会議計算機\n${APP_URL}`;
 
         setEmberIntensity(0.28);
         switchScreen('result');
@@ -1969,7 +1985,8 @@
       btnStop.addEventListener('click', stopMeeting);
 
       btnShareX.addEventListener('click', () => {
-        const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(state.lastShareText)}`;
+        const text = state.lastTextOnlyShareText || state.lastShareText;
+        const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
         window.open(url, '_blank', 'noopener,noreferrer');
       });
 
