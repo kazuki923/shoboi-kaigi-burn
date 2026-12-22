@@ -1,0 +1,1776 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>『しょぼい会議』焼却金額リアルタイム計算機</title>
+  <meta name="description" content="その会議、今この瞬間も1秒ごとに人件費が燃えています。参加人数・平均年収・しょぼさ度から会議の焼却金額をリアルタイムで可視化するWebアプリ。">
+  <style>
+    :root {
+      --bg-void: #070506;
+      --bg-surface: rgba(20, 13, 14, 0.88);
+      --bg-elevated: rgba(32, 18, 18, 0.92);
+      --border-subtle: rgba(255, 90, 40, 0.22);
+      --border-hot: rgba(255, 65, 30, 0.65);
+      --text-primary: #faf5f0;
+      --text-secondary: #c9b5ad;
+      --text-muted: #8a736b;
+      --fire-red: #ff2626;
+      --fire-orange: #ff6a00;
+      --fire-amber: #ffba08;
+      --fire-core: #fff0c2;
+      --danger-glow: rgba(255, 42, 24, 0.35);
+      --orange-glow: rgba(255, 106, 0, 0.28);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", Meiryo, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      background-color: var(--bg-void);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      overflow-x: hidden;
+      line-height: 1.5;
+    }
+
+    body {
+      position: relative;
+      background:
+        radial-gradient(ellipse 100% 60% at 50% 108%, rgba(255, 60, 10, 0.26) 0%, rgba(160, 20, 5, 0.14) 38%, rgba(7, 5, 6, 0) 75%),
+        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(255, 38, 38, 0.12) 0%, rgba(7, 5, 6, 0) 65%),
+        var(--bg-void);
+    }
+
+    /* 背景の炎・火の粉キャンバス */
+    #ember-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* 微細なスキャンライン */
+    .scanlines {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.015) 0px,
+        rgba(255, 255, 255, 0.015) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      opacity: 0.65;
+    }
+
+    .app-shell {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 16px 14px 40px;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 画面切り替え */
+    .screen {
+      display: none;
+      flex-direction: column;
+      gap: 16px;
+      animation: fadeSlideIn 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+    }
+
+    .screen.active {
+      display: flex;
+    }
+
+    @keyframes fadeSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    /* ヘッダー */
+    .brand-header {
+      text-align: center;
+      padding: 12px 4px 4px;
+    }
+
+    .brand-kicker {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: var(--fire-amber);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(255, 106, 0, 0.12);
+      border: 1px solid rgba(255, 140, 0, 0.35);
+    }
+
+    .brand-title {
+      font-size: clamp(24px, 6.8vw, 31px);
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--text-primary);
+      text-shadow: 0 0 22px rgba(255, 65, 20, 0.45);
+    }
+
+    .brand-title .accent {
+      color: var(--fire-orange);
+      text-shadow: 0 0 18px rgba(255, 72, 0, 0.7);
+    }
+
+    .brand-sub {
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    /* パネル */
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 18px 16px;
+      box-shadow:
+        0 18px 40px rgba(0, 0, 0, 0.65),
+        inset 0 1px 0 rgba(255, 180, 120, 0.08);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    /* 入力グループ */
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .control-group + .control-group {
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid rgba(255, 100, 50, 0.14);
+    }
+
+    .control-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .control-label {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: 0.01em;
+    }
+
+    .control-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .num-input-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      background: rgba(10, 6, 7, 0.9);
+      border: 1px solid rgba(255, 100, 40, 0.35);
+      border-radius: 10px;
+      padding: 4px 10px;
+      flex-shrink: 0;
+    }
+
+    .num-input-wrap:focus-within {
+      border-color: var(--fire-orange);
+      box-shadow: 0 0 0 3px rgba(255, 106, 0, 0.2);
+    }
+
+    .num-input {
+      width: 66px;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--fire-amber);
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 800;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      -moz-appearance: textfield;
+    }
+
+    .num-input::-webkit-outer-spin-button,
+    .num-input::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+
+    .num-unit {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    /* スライダー */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #fff2c2 0%, #ff8800 45%, #e62200 100%);
+      border: 2px solid #fff3d6;
+      box-shadow: 0 0 14px rgba(255, 80, 0, 0.8);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:active {
+      transform: scale(1.16);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #fff2c2 0%, #ff8800 45%, #e62200 100%);
+      border: 2px solid #fff3d6;
+      box-shadow: 0 0 14px rgba(255, 80, 0, 0.8);
+      cursor: pointer;
+    }
+
+    .range-scale {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* しょぼさ度5段階セレクター */
+    .lame-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .lame-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 120, 60, 0.16);
+      background: rgba(14, 9, 10, 0.8);
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .lame-btn:hover {
+      border-color: rgba(255, 110, 40, 0.45);
+      background: rgba(34, 16, 14, 0.9);
+      color: var(--text-primary);
+    }
+
+    .lame-btn.selected {
+      border-color: var(--fire-orange);
+      background: linear-gradient(90deg, rgba(255, 42, 0, 0.24) 0%, rgba(255, 106, 0, 0.12) 100%);
+      color: var(--text-primary);
+      box-shadow: 0 0 18px rgba(255, 70, 0, 0.24), inset 0 0 0 1px rgba(255, 160, 80, 0.2);
+    }
+
+    .lame-level {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 900;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .lame-btn.selected .lame-level {
+      background: linear-gradient(135deg, var(--fire-red), var(--fire-orange));
+      color: #fff;
+      box-shadow: 0 0 10px rgba(255, 60, 0, 0.65);
+    }
+
+    .lame-text {
+      flex: 1;
+      line-height: 1.3;
+    }
+
+    .lame-flames {
+      font-size: 12px;
+      letter-spacing: -1px;
+      flex-shrink: 0;
+      opacity: 0.55;
+    }
+
+    .lame-btn.selected .lame-flames {
+      opacity: 1;
+    }
+
+    /* 事前プレビューバー */
+    .preview-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(255, 38, 20, 0.08);
+      border: 1px dashed rgba(255, 90, 30, 0.4);
+    }
+
+    .preview-label {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .preview-rate {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 900;
+      color: var(--fire-amber);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
+    .preview-rate span {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    /* ボタン群 */
+    .btn {
+      width: 100%;
+      border: none;
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-family: var(--font-sans);
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.12s ease, box-shadow 0.18s ease, filter 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.975);
+    }
+
+    .btn-ignite {
+      background: linear-gradient(135deg, #ff2200 0%, #ff5e00 55%, #ff9500 100%);
+      color: #fff;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+      box-shadow:
+        0 8px 28px rgba(255, 55, 0, 0.48),
+        inset 0 1px 0 rgba(255, 240, 200, 0.45);
+      animation: pulseButton 2.4s ease-in-out infinite;
+    }
+
+    .btn-ignite:hover {
+      filter: brightness(1.08);
+      box-shadow: 0 10px 34px rgba(255, 72, 0, 0.65);
+    }
+
+    @keyframes pulseButton {
+      0%, 100% {
+        box-shadow: 0 8px 26px rgba(255, 55, 0, 0.42), inset 0 1px 0 rgba(255, 240, 200, 0.4);
+      }
+      50% {
+        box-shadow: 0 8px 36px rgba(255, 90, 0, 0.7), inset 0 1px 0 rgba(255, 240, 200, 0.55);
+      }
+    }
+
+    /* 計測画面上部：終了ボタン */
+    .stop-topbar {
+      position: sticky;
+      top: 10px;
+      z-index: 10;
+    }
+
+    .btn-stop {
+      background: linear-gradient(180deg, #2a1012 0%, #1a090a 100%);
+      color: #ffded6;
+      border: 1.5px solid var(--fire-red);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.75), 0 0 18px rgba(255, 38, 38, 0.28);
+      padding: 13px 16px;
+      font-size: 15px;
+    }
+
+    .btn-stop:hover {
+      background: linear-gradient(180deg, #421316 0%, #260a0c 100%);
+      color: #fff;
+    }
+
+    /* 計測画面のステータスバー */
+    .live-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      padding: 0 2px;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #ff4f3a;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--fire-red);
+      box-shadow: 0 0 10px var(--fire-red);
+      animation: blinkDot 0.9s steps(2, start) infinite;
+    }
+
+    @keyframes blinkDot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+
+    /* メイン焼却カウンターパネル */
+    .burn-stage {
+      text-align: center;
+      padding: 22px 14px 20px;
+      border-color: var(--border-hot);
+      background:
+        radial-gradient(ellipse 90% 55% at 50% 100%, rgba(255, 65, 0, 0.22) 0%, rgba(20, 10, 10, 0) 72%),
+        rgba(16, 8, 9, 0.92);
+      box-shadow:
+        0 0 40px rgba(255, 42, 0, 0.2),
+        0 18px 42px rgba(0, 0, 0, 0.72),
+        inset 0 1px 0 rgba(255, 170, 110, 0.14);
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* 警告リボン：1秒あたり〇〇円 */
+    .rate-alert {
+      display: block;
+      margin: -4px auto 16px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: linear-gradient(90deg, rgba(255, 30, 0, 0.22), rgba(255, 102, 0, 0.28), rgba(255, 30, 0, 0.22));
+      border: 1px solid rgba(255, 90, 30, 0.65);
+      color: #ffddbf;
+      font-size: clamp(14px, 4.1vw, 17px);
+      font-weight: 800;
+      line-height: 1.35;
+      box-shadow: 0 0 20px rgba(255, 60, 0, 0.22);
+    }
+
+    .rate-alert strong {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: clamp(22px, 6.4vw, 28px);
+      font-weight: 900;
+      color: #ffb800;
+      text-shadow: 0 0 14px rgba(255, 80, 0, 0.85);
+      margin: 0 3px;
+      font-variant-numeric: tabular-nums;
+      vertical-align: -1px;
+    }
+
+    /* タイマー */
+    .timer-block {
+      margin-bottom: 14px;
+    }
+
+    .timer-label {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      letter-spacing: 0.16em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .timer-value {
+      font-family: var(--font-mono);
+      font-size: clamp(26px, 7.2vw, 34px);
+      font-weight: 800;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.04em;
+      margin-top: 2px;
+    }
+
+    .timer-sub {
+      color: var(--fire-orange);
+      font-size: 0.72em;
+    }
+
+    /* 焼却金額（超巨大） */
+    .burn-amount-label {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      color: #ff8e66;
+      margin-bottom: 4px;
+    }
+
+    .burn-amount {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      flex-wrap: nowrap;
+      line-height: 1.05;
+      margin: 2px 0 8px;
+      color: var(--fire-core);
+      text-shadow:
+        0 0 10px rgba(255, 110, 0, 0.9),
+        0 0 28px rgba(255, 35, 0, 0.75),
+        0 4px 12px rgba(0, 0, 0, 0.85);
+    }
+
+    .burn-yen {
+      font-size: clamp(22px, 6vw, 30px);
+      font-weight: 900;
+      color: var(--fire-orange);
+      margin-right: 4px;
+    }
+
+    .burn-int {
+      font-size: clamp(42px, 12.2vw, 62px);
+      font-weight: 900;
+      letter-spacing: -0.02em;
+    }
+
+    .burn-dec {
+      font-size: clamp(22px, 6vw, 30px);
+      font-weight: 800;
+      color: #ff8a3d;
+      opacity: 0.92;
+      min-width: 2.2ch;
+      text-align: left;
+    }
+
+    /* リアルタイム換算カード */
+    .equiv-panel {
+      background: rgba(18, 10, 10, 0.9);
+      border: 1px solid rgba(255, 110, 40, 0.35);
+      border-radius: 14px;
+      padding: 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .equiv-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .equiv-emoji {
+      width: 50px;
+      height: 50px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+      background: rgba(255, 80, 20, 0.14);
+      border: 1px solid rgba(255, 120, 40, 0.35);
+      flex-shrink: 0;
+    }
+
+    .equiv-body {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .equiv-kicker {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+    }
+
+    .equiv-text {
+      font-size: clamp(18px, 5vw, 22px);
+      font-weight: 900;
+      color: var(--text-primary);
+      line-height: 1.25;
+      margin-top: 2px;
+    }
+
+    .equiv-text .hl {
+      color: var(--fire-amber);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .equiv-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .equiv-progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .equiv-progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .equiv-progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--fire-red), var(--fire-orange), var(--fire-amber));
+      box-shadow: 0 0 12px rgba(255, 106, 0, 0.75);
+      transition: width 0.08s linear;
+    }
+
+    .equiv-progress-caption {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* リアルタイム煽りテロップ */
+    .snark-ticker {
+      padding: 10px 13px;
+      border-radius: 10px;
+      background: rgba(255, 38, 38, 0.08);
+      border-left: 3px solid var(--fire-red);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #ffcfc2;
+      font-weight: 600;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      text-wrap: pretty;
+    }
+
+    /* 試算ジャンプ（バズ用おまけ） */
+    .warp-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .warp-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
+    .warp-chip {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 120, 60, 0.28);
+      background: rgba(255, 90, 30, 0.08);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .warp-chip:hover {
+      border-color: var(--fire-orange);
+      color: var(--text-primary);
+      background: rgba(255, 90, 30, 0.22);
+    }
+
+    /* 結果画面（スクショ映えレシート／証明書） */
+    .result-card {
+      position: relative;
+      background:
+        radial-gradient(ellipse 100% 50% at 50% 0%, rgba(255, 45, 0, 0.2) 0%, rgba(16, 8, 9, 0) 65%),
+        rgba(15, 9, 10, 0.96);
+      border: 1.5px solid var(--border-hot);
+      border-radius: 18px;
+      padding: 22px 16px 18px;
+      box-shadow:
+        0 0 42px rgba(255, 45, 0, 0.22),
+        0 20px 44px rgba(0, 0, 0, 0.8);
+      overflow: hidden;
+    }
+
+    .result-stamp {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      color: #ff4f3a;
+      border: 1.5px solid #ff4f3a;
+      padding: 3px 9px;
+      border-radius: 6px;
+      transform: rotate(-2deg);
+      margin-bottom: 10px;
+      background: rgba(255, 38, 38, 0.08);
+    }
+
+    .result-heading {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+
+    .result-total-wrap {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin: 4px 0 14px;
+      padding-bottom: 14px;
+      border-bottom: 1px dashed rgba(255, 110, 60, 0.32);
+    }
+
+    .result-total-label {
+      width: 100%;
+      font-size: 12px;
+      color: var(--fire-orange);
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+
+    .result-total-num {
+      font-family: var(--font-mono);
+      font-size: clamp(38px, 11vw, 54px);
+      font-weight: 900;
+      color: var(--fire-core);
+      line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+      text-shadow:
+        0 0 14px rgba(255, 100, 0, 0.85),
+        0 0 30px rgba(255, 30, 0, 0.6);
+    }
+
+    .result-total-unit {
+      font-size: 20px;
+      font-weight: 900;
+      color: var(--fire-orange);
+    }
+
+    .result-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 7px;
+      margin-bottom: 14px;
+    }
+
+    .stat-box {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 120, 60, 0.16);
+      border-radius: 10px;
+      padding: 9px 5px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-width: 0;
+    }
+
+    .stat-k {
+      font-size: 10px;
+      color: var(--text-muted);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .stat-v {
+      font-family: var(--font-mono);
+      font-size: clamp(13px, 3.6vw, 15px);
+      font-weight: 900;
+      color: var(--text-primary);
+      margin-top: 3px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      line-height: 1.25;
+    }
+
+    .stat-sub {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+
+    /* 毒舌判定ボックス */
+    .verdict-box {
+      background: linear-gradient(135deg, rgba(255, 38, 0, 0.16) 0%, rgba(255, 106, 0, 0.08) 100%);
+      border: 1px solid rgba(255, 80, 30, 0.5);
+      border-radius: 12px;
+      padding: 13px 13px;
+      margin-bottom: 12px;
+    }
+
+    .verdict-tag {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      font-weight: 800;
+      color: var(--fire-amber);
+      letter-spacing: 0.1em;
+      margin-bottom: 5px;
+    }
+
+    .verdict-text {
+      font-size: 15px;
+      font-weight: 900;
+      color: #fff;
+      line-height: 1.5;
+      text-wrap: pretty;
+    }
+
+    .result-equiv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .result-equiv-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--text-secondary);
+      line-height: 1.3;
+    }
+
+    .result-equiv-item .equiv-name {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .result-equiv-item strong {
+      font-family: var(--font-mono);
+      color: var(--fire-amber);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-size: 13px;
+    }
+
+    .result-watermark {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      letter-spacing: 0.05em;
+    }
+
+    /* Xシェアボタン */
+    .btn-x {
+      background: #000;
+      color: #fff;
+      border: 1.5px solid #e7e9ea;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
+    }
+
+    .btn-x:hover {
+      background: #14171a;
+      border-color: #fff;
+    }
+
+    .btn-secondary-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-secondary);
+      border: 1px solid rgba(255, 130, 80, 0.25);
+      padding: 12px 10px;
+      font-size: 13px;
+      font-weight: 800;
+      border-radius: 12px;
+    }
+
+    .btn-ghost:hover {
+      background: rgba(255, 90, 30, 0.14);
+      color: var(--text-primary);
+      border-color: var(--fire-orange);
+    }
+
+    /* トースト */
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(20, 12, 12, 0.96);
+      color: #ffe3b8;
+      border: 1px solid var(--fire-orange);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.22s ease;
+      z-index: 50;
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .footnote {
+      margin-top: auto;
+      padding-top: 14px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="ember-canvas" aria-hidden="true"></canvas>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <main class="app-shell">
+    <!-- ========== 画面1: 入力（セットアップ） ========== -->
+    <section id="screen-setup" class="screen active" aria-label="会議設定">
+      <header class="brand-header">
+        <span class="brand-kicker">MEETING INCINERATOR</span>
+        <h1 class="brand-title">『しょぼい会議』<br><span class="accent">焼却金額</span>リアルタイム計算機</h1>
+        <p class="brand-sub">その会議、今この瞬間も人件費を燃やしています。<br>人数と年収を入れて、現実を直視しましょう。</p>
+      </header>
+
+      <div class="panel">
+        <!-- 参加人数 -->
+        <div class="control-group">
+          <div class="control-header">
+            <div>
+              <div class="control-label">参加人数</div>
+              <div class="control-hint">画面オフで聞いてる人も含む</div>
+            </div>
+            <div class="num-input-wrap">
+              <input id="input-people-num" class="num-input" type="number" min="1" max="50" step="1" value="6" inputmode="numeric" aria-label="参加人数（数値入力）">
+              <span class="num-unit">人</span>
+            </div>
+          </div>
+          <input id="input-people-range" type="range" min="1" max="50" step="1" value="6" aria-label="参加人数（スライダー）">
+          <div class="range-scale"><span>1人</span><span>25人</span><span>50人</span></div>
+        </div>
+
+        <!-- 平均年収 -->
+        <div class="control-group">
+          <div class="control-header">
+            <div>
+              <div class="control-label">参加者の平均年収</div>
+              <div class="control-hint">法定福利費等 ×1.2 を自動加算</div>
+            </div>
+            <div class="num-input-wrap">
+              <input id="input-salary-num" class="num-input" type="number" min="300" max="2000" step="10" value="600" inputmode="numeric" aria-label="平均年収（万円・数値入力）">
+              <span class="num-unit">万円</span>
+            </div>
+          </div>
+          <input id="input-salary-range" type="range" min="300" max="2000" step="10" value="600" aria-label="平均年収（万円・スライダー）">
+          <div class="range-scale"><span>300万</span><span>1,000万</span><span>2,000万</span></div>
+        </div>
+
+        <!-- しょぼさ度 -->
+        <div class="control-group">
+          <div class="control-header">
+            <div>
+              <div class="control-label">会議の「しょぼさ度」</div>
+              <div class="control-hint">正直に選んでください</div>
+            </div>
+          </div>
+          <div class="lame-grid" id="lame-selector" role="radiogroup" aria-label="会議のしょぼさ度">
+            <button type="button" class="lame-btn" data-level="1" role="radio" aria-checked="false">
+              <span class="lame-level">1</span>
+              <span class="lame-text">まあ必要</span>
+              <span class="lame-flames">🔥</span>
+            </button>
+            <button type="button" class="lame-btn" data-level="2" role="radio" aria-checked="false">
+              <span class="lame-level">2</span>
+              <span class="lame-text">ちょっと長引いている</span>
+              <span class="lame-flames">🔥🔥</span>
+            </button>
+            <button type="button" class="lame-btn selected" data-level="3" role="radio" aria-checked="true">
+              <span class="lame-level">3</span>
+              <span class="lame-text">これメールでよくない？</span>
+              <span class="lame-flames">🔥🔥🔥</span>
+            </button>
+            <button type="button" class="lame-btn" data-level="4" role="radio" aria-checked="false">
+              <span class="lame-level">4</span>
+              <span class="lame-text">全員、別タブで内職中</span>
+              <span class="lame-flames">🔥🔥🔥🔥</span>
+            </button>
+            <button type="button" class="lame-btn" data-level="5" role="radio" aria-checked="false">
+              <span class="lame-level">5</span>
+              <span class="lame-text">誰のための時間？</span>
+              <span class="lame-flames">🔥🔥🔥🔥🔥</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="preview-strip">
+        <div class="preview-label">現在の設定での焼却スピード<br><span style="font-size:11px; color:var(--text-muted);">（年収 ÷ 1,920h × 1.2 で算出）</span></div>
+        <div class="preview-rate" id="preview-rate">6.25円/秒<span>1時間あたり 22,500円</span></div>
+      </div>
+
+      <button type="button" id="btn-start" class="btn btn-ignite">🔥 会議をスタート！</button>
+    </section>
+
+    <!-- ========== 画面2: リアルタイム計測 ========== -->
+    <section id="screen-running" class="screen" aria-label="リアルタイム焼却計測">
+      <div class="stop-topbar">
+        <button type="button" id="btn-stop" class="btn btn-stop">■ 会議を終了して現実を直視する</button>
+      </div>
+
+      <div class="live-meta">
+        <span class="live-badge"><span class="live-dot"></span>INCINERATING</span>
+        <span id="live-config-summary">6人 / 600万 / しょぼさLv.3</span>
+      </div>
+
+      <div class="panel burn-stage">
+        <div class="rate-alert" id="rate-alert">
+          今、1秒あたり<strong id="live-rate-sec">6.25円</strong>が燃えています
+        </div>
+
+        <div class="timer-block">
+          <div class="timer-label">ELAPSED TIME</div>
+          <div class="timer-value" id="live-timer">00:00<span class="timer-sub">.0</span></div>
+        </div>
+
+        <div class="burn-amount-label">今この瞬間に燃えた金額</div>
+        <div class="burn-amount" aria-live="off">
+          <span class="burn-yen">¥</span>
+          <span class="burn-int" id="live-yen-int">0</span>
+          <span class="burn-dec" id="live-yen-dec">.00</span>
+        </div>
+      </div>
+
+      <div class="equiv-panel">
+        <div class="equiv-top">
+          <div class="equiv-emoji" id="equiv-emoji">🧻</div>
+          <div class="equiv-body">
+            <div class="equiv-kicker">現在の焼却額で換算すると…</div>
+            <div class="equiv-text" id="equiv-text">社畜の涙を拭くティッシュ <span class="hl">0箱</span> 分</div>
+            <div class="equiv-sub" id="equiv-sub">※1枚ずつ計算。まだ傷は浅いが普通に無駄</div>
+          </div>
+        </div>
+        <div class="equiv-progress-wrap">
+          <div class="equiv-progress-track">
+            <div class="equiv-progress-bar" id="equiv-progress-bar"></div>
+          </div>
+          <div class="equiv-progress-caption">
+            <span id="equiv-prev-label">0円</span>
+            <span id="equiv-next-label">次のステージまで</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="snark-ticker" id="live-snark">
+        「これ、本当に会議する必要あります？」
+      </div>
+
+      <div class="warp-row">
+        <span class="warp-label">試算スキップ：</span>
+        <button type="button" class="warp-chip" data-warp="60">+1分</button>
+        <button type="button" class="warp-chip" data-warp="600">+10分</button>
+        <button type="button" class="warp-chip" data-warp="1800">+30分</button>
+        <button type="button" class="warp-chip" data-warp="3600">+1時間</button>
+      </div>
+    </section>
+
+    <!-- ========== 画面3: 結果画面 ========== -->
+    <section id="screen-result" class="screen" aria-label="焼却結果">
+      <div class="result-card" id="result-card">
+        <div class="result-stamp">BURN REPORT // 焼却完了</div>
+        <div class="result-heading">おつかれさまでした。以下が灰になりました。</div>
+
+        <div class="result-total-wrap">
+          <div class="result-total-label">燃やした総額</div>
+          <div class="result-total-num" id="res-total">0</div>
+          <div class="result-total-unit">円</div>
+        </div>
+
+        <div class="result-stats">
+          <div class="stat-box">
+            <div class="stat-k">合計時間</div>
+            <div class="stat-v" id="res-duration">0分0秒</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-k">参加人数 / 年収</div>
+            <div class="stat-v" id="res-members">6人 / 600万</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-k">しょぼさ度</div>
+            <div class="stat-v" id="res-lame">Lv.3 / 5</div>
+          </div>
+        </div>
+
+        <div class="verdict-box">
+          <div class="verdict-tag">▶ 毒舌AI判定</div>
+          <div class="verdict-text" id="res-verdict">この会議の代わりに全員で昼寝した方が生産的でした。</div>
+        </div>
+
+        <div class="result-equiv-list" id="res-equiv-list"></div>
+
+        <div class="result-watermark">#しょぼい会議計算機</div>
+      </div>
+
+      <button type="button" id="btn-share-x" class="btn btn-x">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+        </svg>
+        結果をXでシェアする
+      </button>
+
+      <div class="btn-secondary-row">
+        <button type="button" id="btn-copy" class="btn btn-ghost">📋 文章をコピー</button>
+        <button type="button" id="btn-retry" class="btn btn-ghost">🔁 もう一度燃やす</button>
+      </div>
+    </section>
+
+    <footer class="footnote">
+      計算式：平均年収 ÷ 1,920時間 × 1.2（法定福利費等）÷ 3,600秒 × 参加人数<br>
+      ※スクショ＆X投稿大歓迎！議事録の代わりにどうぞ。
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      // ===== 定数・マスターデータ =====
+      const ANNUAL_HOURS = 1920;
+      const OVERHEAD_MULTIPLIER = 1.2;
+
+      const LAME_LABELS = {
+        1: 'まあ必要',
+        2: 'ちょっと長引いている',
+        3: 'これメールでよくない？',
+        4: '全員、別タブで内職中',
+        5: '誰のための時間？'
+      };
+
+      // リアルタイム換算アイテム（現場のリアルな毒舌・自虐・安い順）
+      const EQUIV_ITEMS = [
+        { name: '社畜の涙を拭くティッシュ', unit: '箱', price: 15, emoji: '🧻', sub: '※1枚ずつ計算。まだ傷は浅いが普通に無駄' },
+        { name: '自販機のエナドリ', unit: '本', price: 210, emoji: '🥫', sub: '残業で命を前借りするための燃料が焼却中' },
+        { name: '昼休みに食う社食ランチ', unit: '食', price: 500, emoji: '🍱', sub: '休憩時間を削った代償がここで消滅' },
+        { name: '22時の深夜残業メシ', unit: '回', price: 950, emoji: '🍜', sub: '冷めたコンビニ飯の虚無ごと燃えています' },
+        { name: 'ストレス対策の胃薬', unit: '箱', price: 1800, emoji: '💊', sub: 'この会議をあと15分やると本当に必要になります' },
+        { name: '愚痴専用の一次会', unit: '回', price: 4000, emoji: '🍺', sub: '「さっきの会議なんなん？」を語る予算が蒸発' },
+        { name: '終電を逃したタクシー代', unit: '回', price: 6500, emoji: '🚕', sub: '帰れない夜を1回ぶん買い直せる金額' },
+        { name: '部下の心を癒やす焼肉', unit: '人前', price: 10000, emoji: '🥩', sub: '今この瞬間、誰かの離職率が +2% しました' },
+        { name: '休日出勤1日分の手当', unit: '日', price: 22000, emoji: '🗓️', sub: '誰かの貴重な土曜日が会議室で炭化中' },
+        { name: 'ノイキャンイヤホン', unit: '台', price: 39800, emoji: '🎧', sub: 'そもそもこの会議を聞かずに済む装備' },
+        { name: '転職相談のきっかけ代', unit: '回', price: 65000, emoji: '💼', sub: '「もっとマシな会社あるのでは」が脳をよぎる額' },
+        { name: '新卒の月給（半分）', unit: 'ヶ月', price: 120000, emoji: '🧾', sub: '若手が満員電車に耐えて稼ぐ金が灰に' },
+        { name: '中堅社員の月給1ヶ月分', unit: '人', price: 280000, emoji: '💸', sub: '「昇給渋い」の犯人はだいたいこの定例' },
+        { name: '冬のボーナス（手取り）', unit: '回', price: 500000, emoji: '🔥', sub: '「業績厳しくて」の言い訳が今燃えてます' },
+        { name: 'エース社員の引き止め費', unit: '人', price: 1000000, emoji: '🚪', sub: 'これを出せば一番できる人、辞めなかった説' },
+        { name: '新卒1人の採用・研修費', unit: '人', price: 3000000, emoji: '🎓', sub: '採用担当の1年間の苦労が会議室で完全焼却' }
+      ];
+
+      // 毒舌判定（しょぼさ度別・現場あるある）
+      const VERDICTS = {
+        1: [
+          '一応必要だったとしても、この金額を燃やす価値のある結論は出ましたか？',
+          'ギリ有罪を免れたライン。次回は終了10分前に「決定事項」だけ確認してください。',
+          '必要な時間だと信じたい。もし議事録が3行で済むなら次回は解散です。'
+        ],
+        2: [
+          '「念のため」が積み重なった結果、立派な人件費の焚き火になりました。',
+          '前半20分で終わっていた話を、丁寧に引き伸ばした芸術作品です。',
+          'とりあえず次回はアジェンダのない定例を1つ消してから集まりましょう。'
+        ],
+        3: [
+          'Slackに3行書いてスタンプを押せば、このお金は全部浮いていました。',
+          '「また今度相談しましょう」のためだけに、プロの人件費を贅沢に焼却しました。',
+          'この会議の代わりに全員で昼寝した方が、午後の生産性は確実に上でした。',
+          '「メールでよくない？」と全員が思いつつ、誰も言えなかった大人の惨事です。'
+        ],
+        4: [
+          '画面共有された資料をただ音読するだけの、世界一高価なラジオ番組です。',
+          '参加者の半分は別タブで返信を打ち、もう半分は心を無にして耐えていました。',
+          '優秀な社員の集中力と会社の現金を、同時に焼却することに成功しました。',
+          '「昇給がない」と嘆く前に、まずこの会議をカレンダーから爆破してください。'
+        ],
+        5: [
+          '誰のための時間か？誰も答えられないまま、お金とモチベーションだけが灰に。',
+          '開催理由が「毎週の予定に入っているから」なら、それは立派な業務妨害です。',
+          '今すぐ全員に謝って、この金額ぶんのタクシー代か焼肉を奢るレベルの惨事。',
+          '定例会議という名の合法的な現金焼却炉。今日いちばん働いたのは「相槌」です。'
+        ]
+      };
+
+      // リアルタイム煽りテロップ（外側の二重カギ括弧なし・1〜2行で綺麗に収まる長さ）
+      const LIVE_SNARKS = {
+        1: [
+          '必要な会議ほど、早く終わらせるとカッコいい。',
+          '結論なき雑談にも、容赦なく人件費が発生中です。',
+          '「で、誰がいつまでに何をやるんでしたっけ？」'
+        ],
+        2: [
+          '話が脱線しました。1分ごとに胃薬代が溶けています。',
+          '「一応認識合わせたくて…」が長引く会議の危険信号。',
+          '終了5分前に本題に入るの、そろそろ卒業しましょう。'
+        ],
+        3: [
+          '箇条書きでチャットに貼れば、30秒で終わる話です。',
+          '会議に出るだけで仕事した気分になっていませんか？',
+          '「これ、メールでよくない？」と全員思っています。'
+        ],
+        4: [
+          'ミュートの裏で、誰かが別案件の返信を打っています。',
+          'カメラがオフの参加者は、もう魂だけ離脱済みです。',
+          '資料の音読を聞くだけで、1秒ごとに現金が燃えてます。'
+        ],
+        5: [
+          'この会議が終わった後、現実は何ミリ動きますか？',
+          '「一旦持ち帰ります」が出る確率：98.4%',
+          'このお金があれば、今夜の愚痴飲み会が全員タダでした。'
+        ]
+      };
+
+      // ===== 状態管理 =====
+      const state = {
+        people: 6,
+        salaryMan: 600,
+        lameLevel: 3,
+        ratePerSec: 0,
+        running: false,
+        startTimestamp: 0,
+        bonusSeconds: 0,
+        elapsedSeconds: 0,
+        rafId: null,
+        snarkTimer: null,
+        snarkIdx: 0,
+        lastVerdict: '',
+        lastShareText: ''
+      };
+
+      // ===== DOM参照 =====
+      const screens = {
+        setup: document.getElementById('screen-setup'),
+        running: document.getElementById('screen-running'),
+        result: document.getElementById('screen-result')
+      };
+
+      const peopleRange = document.getElementById('input-people-range');
+      const peopleNum = document.getElementById('input-people-num');
+      const salaryRange = document.getElementById('input-salary-range');
+      const salaryNum = document.getElementById('input-salary-num');
+      const lameBtns = Array.from(document.querySelectorAll('.lame-btn'));
+      const previewRate = document.getElementById('preview-rate');
+
+      const btnStart = document.getElementById('btn-start');
+      const btnStop = document.getElementById('btn-stop');
+      const btnShareX = document.getElementById('btn-share-x');
+      const btnCopy = document.getElementById('btn-copy');
+      const btnRetry = document.getElementById('btn-retry');
+
+      const liveConfigSummary = document.getElementById('live-config-summary');
+      const liveRateSec = document.getElementById('live-rate-sec');
+      const liveTimer = document.getElementById('live-timer');
+      const liveYenInt = document.getElementById('live-yen-int');
+      const liveYenDec = document.getElementById('live-yen-dec');
+      const equivEmoji = document.getElementById('equiv-emoji');
+      const equivText = document.getElementById('equiv-text');
+      const equivSub = document.getElementById('equiv-sub');
+      const equivBar = document.getElementById('equiv-progress-bar');
+      const equivPrevLabel = document.getElementById('equiv-prev-label');
+      const equivNextLabel = document.getElementById('equiv-next-label');
+      const liveSnark = document.getElementById('live-snark');
+
+      const resTotal = document.getElementById('res-total');
+      const resDuration = document.getElementById('res-duration');
+      const resMembers = document.getElementById('res-members');
+      const resLame = document.getElementById('res-lame');
+      const resVerdict = document.getElementById('res-verdict');
+      const resEquivList = document.getElementById('res-equiv-list');
+      const toastEl = document.getElementById('toast');
+
+      // ===== 計算ユーティリティ =====
+      function calcRatePerSec(people, salaryMan) {
+        const annualYen = salaryMan * 10000;
+        const hourlyPerPerson = (annualYen / ANNUAL_HOURS) * OVERHEAD_MULTIPLIER;
+        return (hourlyPerPerson / 3600) * people;
+      }
+
+      function formatYen(num, decimals = 0) {
+        return num.toLocaleString('ja-JP', {
+          minimumFractionDigits: decimals,
+          maximumFractionDigits: decimals
+        });
+      }
+
+      function formatRate(rate) {
+        if (rate >= 100) return `${formatYen(Math.round(rate))}円`;
+        if (rate >= 10) return `${rate.toFixed(1)}円`;
+        return `${rate.toFixed(2)}円`;
+      }
+
+      function formatTimerParts(totalSec) {
+        const hrs = Math.floor(totalSec / 3600);
+        const mins = Math.floor((totalSec % 3600) / 60);
+        const secs = Math.floor(totalSec % 60);
+        const tenths = Math.floor((totalSec % 1) * 10);
+        const mm = String(mins).padStart(2, '0');
+        const ss = String(secs).padStart(2, '0');
+        const head = hrs > 0 ? `${String(hrs).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+        return { head, tenths };
+      }
+
+      function formatDurationJa(totalSec) {
+        const rounded = Math.max(0, Math.floor(totalSec));
+        const hrs = Math.floor(rounded / 3600);
+        const mins = Math.floor((rounded % 3600) / 60);
+        const secs = rounded % 60;
+        if (hrs > 0) return `${hrs}時間${mins}分${secs > 0 ? secs + '秒' : ''}`;
+        if (mins > 0) return `${mins}分${secs > 0 ? secs + '秒' : ''}`;
+        return `${secs}秒`;
+      }
+
+      function formatDurationForTweet(totalSec) {
+        const rounded = Math.max(1, Math.floor(totalSec));
+        const hrs = Math.floor(rounded / 3600);
+        const mins = Math.floor((rounded % 3600) / 60);
+        const secs = rounded % 60;
+        if (hrs > 0) return mins > 0 ? `${hrs}時間${mins}分` : `${hrs}時間`;
+        if (mins > 0) return `${mins}分`;
+        return `${secs}秒`;
+      }
+
+      function clamp(val, min, max) {
+        return Math.min(max, Math.max(min, val));
+      }
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
+      }
+
+      function switchScreen(name) {
+        Object.entries(screens).forEach(([key, el]) => {
+          el.classList.toggle('active', key === name);
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      // ===== セットアップ画面同期 =====
+      function updatePreview() {
+        const rate = calcRatePerSec(state.people, state.salaryMan);
+        const perHour = Math.round(rate * 3600);
+        previewRate.innerHTML = `${formatRate(rate)}/秒<span>1時間あたり ${formatYen(perHour)}円</span>`;
+      }
+
+      function bindSyncedInput(rangeEl, numEl, min, max, key) {
+        rangeEl.addEventListener('input', () => {
+          const val = Number(rangeEl.value);
+          state[key] = val;
+          numEl.value = val;
+          updatePreview();
+        });
+        numEl.addEventListener('input', () => {
+          const raw = Number(numEl.value);
+          if (Number.isNaN(raw)) return;
+          const clamped = clamp(Math.round(raw), min, max);
+          state[key] = clamped;
+          rangeEl.value = clamped;
+          updatePreview();
+        });
+        numEl.addEventListener('blur', () => {
+          numEl.value = state[key];
+        });
+      }
+
+      bindSyncedInput(peopleRange, peopleNum, 1, 50, 'people');
+      bindSyncedInput(salaryRange, salaryNum, 300, 2000, 'salaryMan');
+
+      lameBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lvl = Number(btn.dataset.level);
+          state.lameLevel = lvl;
+          lameBtns.forEach((b) => {
+            const active = Number(b.dataset.level) === lvl;
+            b.classList.toggle('selected', active);
+            b.setAttribute('aria-checked', String(active));
+          });
+        });
+      });
+
+      // ===== 換算表示ロジック =====
+      function updateEquivalentDisplay(amountYen) {
+        let currentIdx = 0;
+        for (let i = 0; i < EQUIV_ITEMS.length; i++) {
+          if (amountYen >= EQUIV_ITEMS[i].price) {
+            currentIdx = i;
+          } else {
+            break;
+          }
+        }
+        const item = EQUIV_ITEMS[currentIdx];
+        const nextItem = EQUIV_ITEMS[currentIdx + 1];
+        const count = amountYen / item.price;
+
+        let countStr;
+        if (count >= 100) {
+          countStr = formatYen(Math.floor(count));
+        } else if (count >= 10) {
+          countStr = count.toFixed(1);
+        } else {
+          countStr = count.toFixed(1);
+        }
+
+        equivEmoji.textContent = item.emoji;
+        equivText.innerHTML = `${item.name} <span class="hl">${countStr}${item.unit}</span> 分`;
+        equivSub.textContent = item.sub;
+
+        if (nextItem) {
+          const progress = clamp(
+            ((amountYen - (currentIdx === 0 ? 0 : item.price)) /
+              (nextItem.price - (currentIdx === 0 ? 0 : item.price))) * 100,
+            0,
+            100
+          );
+          equivBar.style.width = `${progress.toFixed(1)}%`;
+          equivPrevLabel.textContent = `${formatYen(currentIdx === 0 ? 0 : item.price)}円`;
+          equivNextLabel.textContent = `次：${nextItem.emoji}${nextItem.name} (${formatYen(nextItem.price)}円)`;
+        } else {
+          equivBar.style.width = '100%';
+          equivPrevLabel.textContent = '最高ランク到達';
+          equivNextLabel.textContent = '焼却限界突破';
+        }
+      }
+
+      // ===== 計測ループ =====
+      function tick() {
+        if (!state.running) return;
+        const now = performance.now();
+        const elapsed = (now - state.startTimestamp) / 1000 + state.bonusSeconds;
+        state.elapsedSeconds = elapsed;
+
+        const burned = elapsed * state.ratePerSec;
+
+        const { head, tenths } = formatTimerParts(elapsed);
+        liveTimer.innerHTML = `${head}<span class="timer-sub">.${tenths}</span>`;
+
+        const intPart = Math.floor(burned);
+        const decPart = (burned - intPart).toFixed(2).slice(1); // ".xx"
+        liveYenInt.textContent = formatYen(intPart);
+        liveYenDec.textContent = decPart;
+
+        updateEquivalentDisplay(burned);
+        state.rafId = requestAnimationFrame(tick);
+      }
+
+      function startSnarkRotation() {
+        const list = LIVE_SNARKS[state.lameLevel];
+        state.snarkIdx = 0;
+        liveSnark.textContent = list[0];
+        clearInterval(state.snarkTimer);
+        state.snarkTimer = setInterval(() => {
+          state.snarkIdx = (state.snarkIdx + 1) % list.length;
+          liveSnark.textContent = list[state.snarkIdx];
+        }, 5500);
+      }
+
+      function startMeeting() {
+        state.ratePerSec = calcRatePerSec(state.people, state.salaryMan);
+        state.bonusSeconds = 0;
+        state.elapsedSeconds = 0;
+        state.running = true;
+        state.startTimestamp = performance.now();
+
+        liveConfigSummary.textContent = `${state.people}人 / ${state.salaryMan}万 / しょぼさLv.${state.lameLevel}`;
+        liveRateSec.textContent = formatRate(state.ratePerSec);
+
+        setEmberIntensity(0.45 + state.lameLevel * 0.16);
+        startSnarkRotation();
+        switchScreen('running');
+        tick();
+      }
+
+      // 試算ジャンプ
+      document.querySelectorAll('.warp-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          if (!state.running) return;
+          const addSec = Number(chip.dataset.warp);
+          state.bonusSeconds += addSec;
+          showToast(`⏱️ ${chip.textContent} 進めて焼却しました`);
+        });
+      });
+
+      function stopMeeting() {
+        if (!state.running) return;
+        state.running = false;
+        cancelAnimationFrame(state.rafId);
+        clearInterval(state.snarkTimer);
+
+        const totalSec = state.elapsedSeconds;
+        const totalBurned = Math.round(totalSec * state.ratePerSec);
+
+        // 毒舌判定を選ぶ
+        const pool = VERDICTS[state.lameLevel];
+        const verdict = pool[Math.floor(Math.random() * pool.length)];
+        state.lastVerdict = verdict;
+
+        resTotal.textContent = formatYen(totalBurned);
+
+        // 合計時間（孤立改行しない2段表記）
+        const roundedSec = Math.max(0, Math.floor(totalSec));
+        const hrs = Math.floor(roundedSec / 3600);
+        const mins = Math.floor((roundedSec % 3600) / 60);
+        const secs = roundedSec % 60;
+        if (hrs > 0) {
+          resDuration.innerHTML = `${hrs}時間${mins}分<span class="stat-sub">${secs}秒</span>`;
+        } else if (mins > 0) {
+          resDuration.innerHTML = `${mins}分${secs}秒`;
+        } else {
+          resDuration.innerHTML = `${secs}秒`;
+        }
+
+        // 参加人数 / 年収（孤立改行しない2段表記）
+        resMembers.innerHTML = `${state.people}人<span class="stat-sub">平均${state.salaryMan}万</span>`;
+
+        // しょぼさ度（2段表記で高さも揃える）
+        resLame.innerHTML = `Lv.${state.lameLevel} / 5<span class="stat-sub">焼却ランク</span>`;
+
+        resVerdict.textContent = verdict;
+
+        // 換算リスト（金額帯に刺さるリアル自虐換算を最大3つ選出）
+        const affordable = EQUIV_ITEMS.filter((it) => totalBurned / it.price >= 0.8);
+        let picks = [];
+        if (affordable.length >= 3) {
+          const high = affordable[affordable.length - 1];
+          const mid = affordable[Math.max(1, Math.floor(affordable.length * 0.55))];
+          const low = affordable[Math.min(4, Math.max(1, Math.floor(affordable.length * 0.25)))];
+          picks = [low, mid, high];
+        } else if (affordable.length > 0) {
+          picks = affordable.slice(-3);
+        } else {
+          picks = [EQUIV_ITEMS[0], EQUIV_ITEMS[1]];
+        }
+        // 重複排除
+        picks = picks.filter((it, idx, arr) => arr.findIndex((x) => x.name === it.name) === idx);
+
+        resEquivList.innerHTML = picks.map((it) => {
+          const cnt = totalBurned / it.price;
+          const cntText = cnt >= 100 ? formatYen(Math.floor(cnt)) : cnt.toFixed(1);
+          return `<div class="result-equiv-item"><span class="equiv-name">${it.emoji} ${it.name}</span><strong>約 ${cntText}${it.unit}</strong></div>`;
+        }).join('');
+
+        // X投稿文を生成
+        const durText = formatDurationForTweet(totalSec);
+        state.lastShareText = `今日の会議（${state.people}人・${durText}）、合計${formatYen(totalBurned)}円を燃やしていました。しょぼさ度Lv.${state.lameLevel}（${LAME_LABELS[state.lameLevel]}）\n判定：【${verdict}】\n#しょぼい会議計算機`;
+
+        setEmberIntensity(0.28);
+        switchScreen('result');
+      }
+
+      btnStart.addEventListener('click', startMeeting);
+      btnStop.addEventListener('click', stopMeeting);
+
+      btnShareX.addEventListener('click', () => {
+        const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(state.lastShareText)}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+
+      btnCopy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(state.lastShareText);
+          showToast('📋 シェア文をコピーしました');
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = state.lastShareText;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          showToast('📋 シェア文をコピーしました');
+        }
+      });
+
+      btnRetry.addEventListener('click', () => {
+        setEmberIntensity(0.22);
+        switchScreen('setup');
+      });
+
+      // ===== 火の粉パーティクル演出（Canvas） =====
+      const canvas = document.getElementById('ember-canvas');
+      const ctx = canvas.getContext('2d');
+      let width = 0;
+      let height = 0;
+      let emberIntensity = 0.22;
+      const particles = [];
+
+      function setEmberIntensity(val) {
+        emberIntensity = clamp(val, 0.15, 1.3);
+      }
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function spawnParticle(randomY = false) {
+        const isHot = Math.random() < 0.35;
+        return {
+          x: Math.random() * width,
+          y: randomY ? Math.random() * height : height + 10,
+          r: Math.random() * 2.2 + 0.7,
+          vx: (Math.random() - 0.5) * 0.8,
+          vy: -(Math.random() * 1.4 + 0.6) * (0.7 + emberIntensity * 1.1),
+          life: 1,
+          decay: Math.random() * 0.0045 + 0.0022,
+          color: isHot ? '#ffdd75' : (Math.random() < 0.5 ? '#ff6a00' : '#ff2a1f'),
+          wobble: Math.random() * Math.PI * 2
+        };
+      }
+
+      function renderEmbers() {
+        ctx.clearRect(0, 0, width, height);
+
+        const targetCount = Math.floor(28 + emberIntensity * 55);
+        while (particles.length < targetCount) {
+          particles.push(spawnParticle(particles.length < 20));
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.wobble += 0.04;
+          p.x += p.vx + Math.sin(p.wobble) * 0.35;
+          p.y += p.vy;
+          p.life -= p.decay;
+
+          if (p.life <= 0 || p.y < -16) {
+            if (particles.length <= targetCount) {
+              particles[i] = spawnParticle(false);
+            } else {
+              particles.splice(i, 1);
+            }
+            continue;
+          }
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.life * (0.45 + emberIntensity * 0.4));
+          ctx.fillStyle = p.color;
+          ctx.shadowBlur = 10;
+          ctx.shadowColor = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        requestAnimationFrame(renderEmbers);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+      renderEmbers();
+      updatePreview();
+    })();
+  </script>
+</body>
+</html>
